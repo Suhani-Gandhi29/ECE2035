@@ -153,7 +153,7 @@ CheckWhite:
                rem a3, t5, t0 # col
                
                # Edge check
-               addi t4, x0, 1 # t4 = 1 for comparisons
+               addi a4, x0, 1 # a4 = 1 for comparisons (do not clobber t4)
                beq a2, x0, IsBoundary
                beq a3, x0, IsBoundary
                addi t6, x0, 49
@@ -162,7 +162,7 @@ CheckWhite:
                
                # Check 4-neighbors for black
                # Up
-               blt a2, t4, CheckRight1
+               blt a2, a4, CheckRight1
                addi t6, t5, -50
                add t6, a0, t6
                lbu t6, 0(t6)
@@ -185,7 +185,7 @@ CheckDown1:  # Down
                beq t6, s2, IsBoundary
                
 CheckLeft1:  # Left
-               blt a3, t4, NextDir
+               blt a3, a4, NextDir
                addi t6, t5, -1
                add t6, a0, t6
                lbu t6, 0(t6)
