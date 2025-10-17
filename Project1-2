@@ -1,0 +1,235 @@
+.data 
+Map: .alloc 625 # 4 pixels packed in each word (2500 pixels = 625 words)
+               
+.text
+Entry: 
+               addi a0, gp, Map
+               addi a7, x0, 582
+               ecall
+               
+               # Initialize registers
+               addi t0, x0, 50 # t0 = width/height
+               lui t1, 1
+               addi t1, t1, -1596 # t1 = total pixels (2500)
+               addi t2, x0, 0 # t2 = current pixel index
+               addi a1, x0, 0 # a1 = perimeter count
+               
+               # Bounding box: track min/max row and col
+               addi s4, x0, 50 # s4 = min_row (start with 50)
+               addi s5, x0, 50 # s5 = min_col (start with 50)
+               addi s6, x0, -1 # s6 = max_row (start with -1)
+               addi s7, x0, -1 # s7 = max_col (start with -1)
+               
+               # Constants
+               addi s0, x0, 0xFF # s0 = white pixel value
+               addi s1, x0, 0xAA # s1 = contour marker
+               addi s2, x0, 0 # s2 = black pixel value
+               
+               #---------------------------------------------------------
+               # FIND FIRST WHITE PIXEL ON EDGE (guaranteed contour)
+               #---------------------------------------------------------
+FindFirstEdge: 
+               bge t2, t1, End # if index >= 2500, done
+               add t3, a0, t2
+               lbu t4, 0(t3)
+               bne t4, s0, NextSearch # not white
+               
+               # Check if on edge
+               div t5, t2, t0 # row
+               rem t6, t2, t0 # col
+               beq t5, x0, StartTrace # row == 0
+               beq t6, x0, StartTrace # col == 0
+               addi t3, x0, 49
+               beq t5, t3, StartTrace # row == 49
+               beq t6, t3, StartTrace # col == 49
+               
+NextSearch: addi t2, t2, 1
+               jal x0, FindFirstEdge
+               
+               #---------------------------------------------------------
+               # TRACE CONTOUR
+               #---------------------------------------------------------
+StartTrace: 
+               # Mark current pixel
+               add t3, a0, t2
+               lbu t4, 0(t3)
+               bne t4, s1, MarkIt # not marked yet, mark it
+               
+               # Already marked - but still check neighbors for unmarked contour pixels
+               jal x0, FindNext
+               
+MarkIt: 
+               sb s1, 0(t3)
+               addi a1, a1, 1
+               
+               # Update bounding box
+               div t5, t2, t0
+               rem t6, t2, t0
+               
+               blt t5, s4, UpdMinRow
+C1: blt t6, s5, UpdMinCol
+C2: bge t5, s6, UpdMaxRow
+C3: bge t6, s7, UpdMaxCol
+C4: jal x0, FindNext
+               
+UpdMinRow: addi s4, t5, 0
+               jal x0, C1
+UpdMinCol: addi s5, t6, 0
+               jal x0, C2
+UpdMaxRow: addi s6, t5, 0
+               jal x0, C3
+UpdMaxCol: addi s7, t6, 0
+               jal x0, C4
+               
+               #---------------------------------------------------------
+               # FIND NEXT CONTOUR PIXEL (prioritize boundary pixels)
+               #---------------------------------------------------------
+FindNext: 
+               addi s3, x0, 0 # direction counter
+               addi t3, x0, -1 # best candidate index
+               addi t4, x0, 0 # best candidate priority (0=none, 1=marked, 2=boundary)
+               
+CheckDir: 
+               addi t5, x0, 8
+               beq s3, t5, MoveNext
+               
+               # Calculate neighbor
+               addi t5, t2, 0
+               beq s3, x0, AddN
+               addi t6, x0, 1
+               beq s3, t6, AddNE
+               addi t6, x0, 2
+               beq s3, t6, AddE
+               addi t6, x0, 3
+               beq s3, t6, AddSE
+               addi t6, x0, 4
+               beq s3, t6, AddS
+               addi t6, x0, 5
+               beq s3, t6, AddSW
+               addi t6, x0, 6
+               beq s3, t6, AddW
+               jal x0, AddNW
+               
+AddN: addi t5, t5, -50
+               jal x0, EvalNeighbor
+AddNE: addi t5, t5, -49
+               jal x0, EvalNeighbor
+AddE: addi t5, t5, 1
+               jal x0, EvalNeighbor
+AddSE: addi t5, t5, 51
+               jal x0, EvalNeighbor
+AddS: addi t5, t5, 50
+               jal x0, EvalNeighbor
+AddSW: addi t5, t5, 49
+               jal x0, EvalNeighbor
+AddW: addi t5, t5, -1
+               jal x0, EvalNeighbor
+AddNW: addi t5, t5, -51
+               
+EvalNeighbor: 
+               # Bounds check
+               blt t5, x0, NextDir
+               bge t5, t1, NextDir
+               
+               # Check pixel value
+               add t6, a0, t5
+               lbu t6, 0(t6)
+               
+               # Check if marked (priority 1)
+               bne t6, s1, CheckWhite
+               addi a2, x0, 1
+               blt a2, t4, NextDir # already have better/equal
+               beq a2, t4, NextDir # already have better/equal
+               addi t3, t5, 0 # save this candidate
+               addi t4, a2, 0 # priority = 1
+               jal x0, NextDir
+               
+CheckWhite: 
+               # Must be white
+               bne t6, s0, NextDir
+               
+               # Check if it's a boundary pixel (priority 2)
+               div a2, t5, t0 # row
+               rem a3, t5, t0 # col
+               
+               # Edge check
+               addi t4, x0, 1 # t4 = 1 for comparisons
+               beq a2, x0, IsBoundary
+               beq a3, x0, IsBoundary
+               addi t6, x0, 49
+               beq a2, t6, IsBoundary
+               beq a3, t6, IsBoundary
+               
+               # Check 4-neighbors for black
+               # Up
+               blt a2, t4, CheckRight1
+               addi t6, t5, -50
+               add t6, a0, t6
+               lbu t6, 0(t6)
+               beq t6, s2, IsBoundary
+               
+CheckRight1:  # Right
+               addi t6, x0, 49
+               beq a3, t6, CheckDown1
+               addi t6, t5, 1
+               add t6, a0, t6
+               lbu t6, 0(t6)
+               beq t6, s2, IsBoundary
+               
+CheckDown1:  # Down
+               addi t6, x0, 49
+               beq a2, t6, CheckLeft1
+               addi t6, t5, 50
+               add t6, a0, t6
+               lbu t6, 0(t6)
+               beq t6, s2, IsBoundary
+               
+CheckLeft1:  # Left
+               blt a3, t4, NextDir
+               addi t6, t5, -1
+               add t6, a0, t6
+               lbu t6, 0(t6)
+               beq t6, s2, IsBoundary
+               
+               # Not a boundary, skip
+               jal x0, NextDir
+               
+IsBoundary: 
+               # This is a boundary pixel (priority 2)
+               addi a2, x0, 2
+               blt a2, t4, NextDir # already have equal priority
+               beq a2, t4, NextDir # already have equal priority
+               addi t3, t5, 0
+               addi t4, a2, 0
+               
+NextDir: 
+               addi s3, s3, 1
+               jal x0, CheckDir
+               
+MoveNext: 
+               # Move to best candidate if it's unmarked
+               addi t5, x0, -1
+               beq t3, t5, End # no candidate found, done
+               
+               # Check if candidate is already marked
+               add t5, a0, t3
+               lbu t5, 0(t5)
+               beq t5, s1, End # candidate is marked, we've completed the loop
+               
+               # Move to unmarked candidate
+               addi t2, t3, 0
+               jal x0, StartTrace
+               
+End: 
+               # Calculate final bounding box indices
+               mul a2, s4, t0
+               add a2, a2, s5
+               mul a3, s6, t0
+               add a3, a3, s7
+               
+               addi a7, x0, 583
+               ecall
+               addi a0, x0, 0
+               jalr x0, x1, 0
+
+this code is meant to mark all the contour pixels of a white blob as green, and it counts edge white pixels. it's continously missing one pixel, and sometimes stops randomly. can you fix it
