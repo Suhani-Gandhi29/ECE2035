@@ -54,8 +54,11 @@ NextSearch: addi t2, t2, 1
                # TRACE CONTOUR
                #---------------------------------------------------------
 StartTrace: 
-               # If closure flag is set, terminate (prevents missing last corner pixel)
-               bne s9, x0, End 
+               # If closure is flagged AND we're back at the start pixel, terminate
+               beq s9, x0, .ST_continue
+               bne t2, s8, .ST_continue
+               jal x0, End
+.ST_continue:
                # Mark current pixel
                add t3, a0, t2
                lbu t4, 0(t3)
@@ -99,8 +102,7 @@ UpdMaxCol: addi s7, t6, 0
                #---------------------------------------------------------
 FindNext: 
                addi s3, x0, 0 # direction counter
-               addi t3, x0, -1 # best candidate index
-               addi t4, x0, 0 # best candidate priority (0=none, 1=marked, 2=boundary)
+               addi t3, x0, -1 # first-found boundary candidate (if any)
                
 CheckDir: 
                addi t5, x0, 8
@@ -148,16 +150,11 @@ EvalNeighbor:
                add t6, a0, t5
                lbu t6, 0(t6)
                
-               # Check if marked
+               # Check if marked (already visited contour)
                bne t6, s1, CheckWhite
-               # Only consider the marked neighbor if it is the original start pixel
+               # If it's the original start pixel, set closure flag but keep scanning
                bne t5, s8, NextDir
-               # Candidate is the start pixel (closure candidate, priority 1)
-               addi a2, x0, 1
-               blt a2, t4, NextDir # already have better/equal
-               beq a2, t4, NextDir # already have better/equal
-               addi t3, t5, 0 # save this candidate (start pixel)
-               addi t4, a2, 0 # priority = 1
+               addi s9, x0, 1
                jal x0, NextDir
                
 CheckWhite: 
@@ -211,35 +208,26 @@ CheckLeft1:  # Left
                jal x0, NextDir
                
 IsBoundary: 
-               # This is a boundary pixel (priority 2)
-               addi a2, x0, 2
-               blt a2, t4, NextDir # already have equal priority
-               beq a2, t4, NextDir # already have equal priority
+               # This is a boundary pixel; capture the first one and keep scanning
+               addi a2, x0, -1
+               bne t3, a2, NextDir
                addi t3, t5, 0
-               addi t4, a2, 0
                
 NextDir: 
                addi s3, s3, 1
                jal x0, CheckDir
                
 MoveNext: 
-               # Move to best candidate if it's unmarked
+               # If we found a boundary neighbor, move to it
                addi t5, x0, -1
-               beq t3, t5, End # no candidate found, done
+               bne t3, t5, .MoveToCandidate
                
-               # Check if candidate is already marked
-               add t5, a0, t3
-               lbu t5, 0(t5)
-               bne t5, s1, .MoveToUnmarked
-               # Candidate is marked; only valid termination if it's the start pixel
-               bne t3, s8, End
-               # Close the loop by moving to start once, then terminate on next StartTrace
-               addi s9, x0, 1
-               addi t2, t3, 0
+               # No boundary neighbor found; if closure is detected, move to start once
+               beq s9, x0, End
+               addi t2, s8, 0
                jal x0, StartTrace
-               
-.MoveToUnmarked:
-               # Move to unmarked candidate
+
+.MoveToCandidate:
                addi t2, t3, 0
                jal x0, StartTrace
                
