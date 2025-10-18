@@ -20,6 +20,10 @@ Entry:
                addi s6, x0, -1 # s6 = max_row (start with -1)
                addi s7, x0, -1 # s7 = max_col (start with -1)
                
+               # New tracing state (for proper loop closure)
+               addi s8, x0, -1 # s8 = start pixel index (init -1 = unset)
+               addi s9, x0, 0  # s9 = closure flag (0=open, 1=closed)
+               
                # Constants
                addi s0, x0, 0xFF # s0 = white pixel value
                addi s1, x0, 0xAA # s1 = contour marker
@@ -50,9 +54,18 @@ NextSearch: addi t2, t2, 1
                # TRACE CONTOUR
                #---------------------------------------------------------
 StartTrace: 
+               # If closure flag is set, terminate (prevents missing last corner pixel)
+               bne s9, x0, End 
                # Mark current pixel
                add t3, a0, t2
                lbu t4, 0(t3)
+               
+               # Save start pixel index on first visit
+               addi t5, x0, -1
+               bne s8, t5, .SI_done
+               addi s8, t2, 0
+.SI_done:
+               
                bne t4, s1, MarkIt # not marked yet, mark it
                
                # Already marked - but still check neighbors for unmarked contour pixels
@@ -135,12 +148,15 @@ EvalNeighbor:
                add t6, a0, t5
                lbu t6, 0(t6)
                
-               # Check if marked (priority 1)
+               # Check if marked
                bne t6, s1, CheckWhite
+               # Only consider the marked neighbor if it is the original start pixel
+               bne t5, s8, NextDir
+               # Candidate is the start pixel (closure candidate, priority 1)
                addi a2, x0, 1
                blt a2, t4, NextDir # already have better/equal
                beq a2, t4, NextDir # already have better/equal
-               addi t3, t5, 0 # save this candidate
+               addi t3, t5, 0 # save this candidate (start pixel)
                addi t4, a2, 0 # priority = 1
                jal x0, NextDir
                
@@ -214,8 +230,15 @@ MoveNext:
                # Check if candidate is already marked
                add t5, a0, t3
                lbu t5, 0(t5)
-               beq t5, s1, End # candidate is marked, we've completed the loop
+               bne t5, s1, .MoveToUnmarked
+               # Candidate is marked; only valid termination if it's the start pixel
+               bne t3, s8, End
+               # Close the loop by moving to start once, then terminate on next StartTrace
+               addi s9, x0, 1
+               addi t2, t3, 0
+               jal x0, StartTrace
                
+.MoveToUnmarked:
                # Move to unmarked candidate
                addi t2, t3, 0
                jal x0, StartTrace
